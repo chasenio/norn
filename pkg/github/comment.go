@@ -37,6 +37,10 @@ func (s *CommentService) Create(ctx context.Context, opt *tp.CreateCommentOption
 	}
 
 	mergeId, err := strconv.Atoi(opt.MergeRequestID)
+	if err != nil {
+		logrus.Errorf("failed to convert merge id to int: %v", err)
+		return nil, fmt.Errorf("failed to convert merge id to int: %w", err)
+	}
 	prComment, response, err := s.client.Issues.CreateComment(ctx,
 		repoOpt.Owner,
 		repoOpt.Repo, mergeId,
@@ -52,7 +56,7 @@ func (s *CommentService) Create(ctx context.Context, opt *tp.CreateCommentOption
 		logrus.Warnf("Failed to add comment: %v", err)
 		return nil, err
 	}
-	if response.StatusCode != 201 {
+	if response != nil && response.StatusCode != 201 {
 		logrus.Warnf("Add comment status code: %v", response.Status)
 		return nil, fmt.Errorf("failed to add comment: %v", response.Status)
 	}
@@ -77,15 +81,26 @@ func (s *CommentService) Find(ctx context.Context, opt *tp.FindCommentOption) ([
 		return nil, fmt.Errorf("failed to convert merge id to int: %v", err)
 	}
 
-	logrus.Debugf("Merge Reqeust ID: %v", mrId)
-	// find comment
-	comments, response, err := s.client.Issues.ListComments(ctx, repoOpt.Owner, repoOpt.Repo, mrId, nil)
-	if err != nil {
-		logrus.Warnf("Failed to list comments request: %v， response: %v", err, response)
-		return nil, err
+	logrus.Debugf("Merge Request ID: %v", mrId)
+	// find comments across all pages so busy PRs never miss summary/result flags
+	listOpts := &gh.IssueListCommentsOptions{
+		ListOptions: gh.ListOptions{PerPage: 100},
+	}
+	var allComments []*gh.IssueComment
+	for {
+		comments, response, err := s.client.Issues.ListComments(ctx, repoOpt.Owner, repoOpt.Repo, mrId, listOpts)
+		if err != nil {
+			logrus.Warnf("Failed to list comments request: %v， response: %v", err, response)
+			return nil, err
+		}
+		allComments = append(allComments, comments...)
+		if response == nil || response.NextPage == 0 {
+			break
+		}
+		listOpts.Page = response.NextPage
 	}
 
-	return lo.Map(comments, func(c *gh.IssueComment, _ int) tp.Comment {
+	return lo.Map(allComments, func(c *gh.IssueComment, _ int) tp.Comment {
 		return newIssueComment(c)
 	}), nil
 }
@@ -124,6 +139,9 @@ func (s *CommentService) Delete(ctx context.Context, opt *tp.DeleteCommentOption
 		return tp.ErrInvalidOptions
 	}
 	repoOpt, err := parseRepo(opt.Repo)
+	if err != nil {
+		return err
+	}
 
 	_commentID, err := strconv.Atoi(opt.CommentID)
 	commentID := int64(_commentID)

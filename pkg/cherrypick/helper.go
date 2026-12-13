@@ -93,6 +93,7 @@ func NewResultComment(templateStr string, result []*TaskResult) (string, error) 
 	}
 	table := tablewriter.NewWriter(&resultContent)
 	table.SetHeader([]string{"Branch", "Status", "Reason"})
+	table.SetAutoWrapText(false)
 	for _, i := range result {
 		s := fmt.Sprintf("%s %s", getStateEmoji(i.Status), i.Status)
 		table.Append([]string{i.Branch, s, i.Reason})
@@ -149,6 +150,8 @@ func getStateEmoji(state Status) string {
 	switch state {
 	case SucceedStatus:
 		return "✅"
+	case PRCreatedStatus:
+		return "🔀"
 	case FailedStatus:
 		return "❌"
 	case PendingStatus:
@@ -158,4 +161,61 @@ func getStateEmoji(state Status) string {
 	default:
 		return "❓"
 	}
+}
+
+// parseCompletedResults parses already-completed branches (Succeed / PR Created)
+// from an existing result comment table so retries skip re-picking finished branches.
+func parseCompletedResults(comment string) map[string]*TaskResult {
+	completed := make(map[string]*TaskResult)
+	lines := strings.Split(comment, "\n")
+	var lastBranch string
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "|") || !strings.HasSuffix(trimmed, "|") {
+			continue
+		}
+		parts := strings.Split(trimmed[1:len(trimmed)-1], "|")
+		if len(parts) < 3 {
+			continue
+		}
+		branch := strings.TrimSpace(parts[0])
+		statusCol := strings.TrimSpace(parts[1])
+		reason := strings.TrimSpace(parts[2])
+
+		// Skip header / separator rows
+		upperBranch := strings.ToUpper(branch)
+		if upperBranch == "BRANCH" || (strings.Trim(branch, "-") == "" && branch != "") {
+			lastBranch = ""
+			continue
+		}
+		// Continuation line of wrapped table row
+		if branch == "" && statusCol == "" {
+			if lastBranch != "" && reason != "" {
+				if prev, ok := completed[lastBranch]; ok {
+					if prev.Reason == "" {
+						prev.Reason = reason
+					} else {
+						prev.Reason = prev.Reason + " " + reason
+					}
+				}
+			}
+			continue
+		}
+		if branch == "" {
+			lastBranch = ""
+			continue
+		}
+
+		switch {
+		case strings.Contains(statusCol, string(SucceedStatus)):
+			completed[branch] = &TaskResult{Status: SucceedStatus, Branch: branch, Reason: reason}
+			lastBranch = branch
+		case strings.Contains(statusCol, string(PRCreatedStatus)):
+			completed[branch] = &TaskResult{Status: PRCreatedStatus, Branch: branch, Reason: reason}
+			lastBranch = branch
+		default:
+			lastBranch = ""
+		}
+	}
+	return completed
 }
