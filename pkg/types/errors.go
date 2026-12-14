@@ -15,8 +15,11 @@ func NewProviderError(message string) *ProviderError {
 }
 
 var (
-	ErrInvalidOptions = NewProviderError("invalid parameter")
-	ErrConflict       = NewProviderError("conflict")
+	ErrInvalidOptions  = NewProviderError("invalid parameter")
+	ErrConflict        = NewProviderError("conflict")
+	ErrNotFastForward  = NewProviderError("target branch moved (not fast-forward)")
+	ErrBranchProtected = NewProviderError("target branch is protected")
+	ErrNoParentCommit  = NewProviderError("source commit has no parent")
 
 	NotFound = NewProviderError("not found")
 
